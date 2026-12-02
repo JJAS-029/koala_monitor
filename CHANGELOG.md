@@ -1,5 +1,9 @@
 # Registro de cambios
 
+## Sin publicar
+- `pintarProbeta()` acepta `data-libre` en el número para mostrar lo que queda en vez de lo usado (lo usará el
+  monitor de celular en su tarjeta de cuotas; en VS Code no cambia nada).
+
 ## 1.13.2
 - Arreglo: con varias ventanas abiertas, el koala dejaba de recibir el uso de Claude mientras trabajabas. Cada ventana
   (y el monitor de celular) le preguntaba a Anthropic con el mismo token; Anthropic contestaba «demasiadas consultas»

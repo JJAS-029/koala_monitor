@@ -2517,14 +2517,19 @@
     if (p >= 75) return 'var(--vscode-charts-yellow, #f2b33d)';
     return 'var(--vscode-charts-green, #5bc46a)';
   }
+  // Con data-libre en el número (p. ej. <b id="p-cinco" data-libre>) muestra lo que queda en vez de lo usado, para
+  // ponerlo junto a las cuotas de Antigravity, que también dicen lo que queda (así lo usa el monitor de celular).
+  // El color sigue dependiendo de lo usado.
   function pintarProbeta(id, v, tok, etiquetaTok) {
     const p = $('p-' + id), t = $('t-' + id), s = $('s-' + id);
     if (!p || !t || !s) return;
+    const libre = p.hasAttribute && p.hasAttribute('data-libre');
     const partes = [];
     if (v) {
-      const pct = Math.max(0, Math.min(100, v.pct));
-      p.textContent = v.reiniciada ? '0 %' : Math.round(pct) + ' %';
-      t.style.width = pct + '%';
+      const pct = v.reiniciada ? 0 : Math.max(0, Math.min(100, v.pct));
+      const mostrado = libre ? 100 - pct : pct;
+      p.textContent = Math.round(mostrado) + ' %';
+      t.style.width = mostrado + '%';
       t.style.background = colorUsoCss(pct);
       if (v.reiniciada) partes.push(T('reiniciada, esperando dato nuevo'));
       else if (v.reinicio) partes.push(T('se reinicia en {0}', falta(v.reinicio)));
