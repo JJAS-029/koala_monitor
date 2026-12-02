@@ -38,7 +38,7 @@ const CLAVE_AVISOS = 'koala.avisos';
 // Lo que comparten todas las ventanas y editores de esta computadora (y la cuenta de GitHub, si la activas).
 const CLAVES_RUTINA = ['koala.dia', 'koala.logros', 'koala.contadores', 'koala.ultimoError'];
 const CLAVES_COMPARTIDAS = [CLAVE_ESTADO, 'koala.pomodoro', 'koala.alarmas', 'koala.carruseles', 'koala.lugarClima',
-  'koala.ajustes', 'koala.monitorAceptado', 'koala.antigravity', ...CLAVES_RUTINA];
+  'koala.ajustes', 'koala.monitorAceptado', 'koala.antigravity', 'koala.usoApi', ...CLAVES_RUTINA];
 const RUTA_COMPARTIDO = path.join(DIR_CLAUDE, 'koala', 'compartido.json');
 const RUTA_LIDER = path.join(DIR_CLAUDE, 'koala', 'lider.json');
 const TURNO_MAXIMO_MS = 15 * 60 * 1000;
@@ -236,8 +236,17 @@ function leerUsoOficial() {
 }
 
 // Dato oficial: el más reciente entre la status line y la consulta directa a Anthropic.
+// Registro para diagnosticar (Ver → Salida → «Koala científico»): consultas que fallan, de dónde sale cada dato.
+let registro = null;
+function anotar(texto) {
+  if (registro) registro.appendLine(`[${new Date().toLocaleTimeString()}] ${texto}`);
+}
+
 function oficial() {
-  const base = usoOficial || {};
+  // La status line solo sirve mientras es reciente: si tiene más de 5 h, su ventana de 5 h ya no dice nada de hoy
+  // (antes se tomaba como «reiniciada», o sea Claude al 100 % libre, y la energía se iba a 100).
+  const fresco = usoOficial && usoOficial.actualizado && Date.now() / 1000 - usoOficial.actualizado < 5 * 3600;
+  const base = fresco ? usoOficial : {};
   if (usoApi && (!base.actualizado || usoApi.actualizado >= base.actualizado)) {
     return { ...base, five_hour: usoApi.five_hour, seven_day: usoApi.seven_day, actualizado: usoApi.actualizado, fuente: 'anthropic' };
   }
@@ -466,20 +475,34 @@ function textoConsumo(u) {
 }
 
 // ---------- Consulta directa a Anthropic (opcional; ver anthropic.js) ----------
+// Toma el dato que dejó la ventana que consulta (si es más nuevo que el que ya hay aquí).
+function adoptarUsoApi(c) {
+  if (!c) return false;
+  if (c.uso && (!usoApi || (c.uso.actualizado || 0) >= (usoApi.actualizado || 0))) usoApi = c.uso;
+  estadoApi.error = c.error || null;
+  estadoApi.ultima = c.ultima || estadoApi.ultima;
+  return true;
+}
+// Una sola ventana (la líder) le pregunta a Anthropic y comparte la respuesta con las demás: varias consultas con
+// el mismo token hacen que Anthropic conteste 429 y esa ventana se quedaba sin dato.
 async function consultarAnthropic(forzar) {
   estadoApi.activo = config().get('usoDesdeAnthropic', false);
   if (!estadoApi.activo) return;
-  if (!forzar && Date.now() < proximaConsultaApi) return;
+  if (!forzar && (!lider.esLider() || Date.now() < proximaConsultaApi)) return;
   proximaConsultaApi = Date.now() + Math.max(2, config().get('minutosEntreConsultas', 5)) * 60000;
   const r = await anthropic.consultarUso(DIR_CLAUDE);
   if (r.uso) {
     usoApi = r.uso;
     estadoApi.error = null;
     estadoApi.ultima = Date.now();
+    anotar(`Anthropic: sesión ${r.uso.five_hour ? r.uso.five_hour.pct + ' %' : '—'}, semana ${r.uso.seven_day ? r.uso.seven_day.pct + ' %' : '—'}`);
   } else {
     estadoApi.error = r.error;
     if (r.esperarMin) proximaConsultaApi = Date.now() + r.esperarMin * 60000;
+    anotar(`Anthropic: ${r.error}` + (usoApi ? ' (se conserva el último dato bueno)' : ' (sin dato todavía)'));
   }
+  // Un error no borra el último dato bueno compartido.
+  compartido.update('koala.usoApi', { uso: usoApi, error: estadoApi.error, ultima: estadoApi.ultima });
   actualizarConsumo();
 }
 
@@ -545,6 +568,7 @@ async function consultarAntigravity(forzar) {
   enviarEstado();
   try {
     const r = await antigravity.consultar();
+    if (r.estado !== 'ok') anotar(`Antigravity (agy): ${r.estado}${r.error ? ' · ' + r.error : ''}`);
     // Sin agy instalado no tiene caso preguntar cada pocos minutos.
     const minutos = r.estado === 'sin_agy' ? 6 * 60 : Math.max(1, config().get('antigravity.minutos', 5));
     proximaConsultaAgy = Date.now() + minutos * 60000;
@@ -961,6 +985,7 @@ function alCambiarCompartido(claves) {
   if (claves.some((k) => CLAVES_RUTINA.includes(k)) && rutina) rutina.recargar();
   if (claves.includes('koala.ajustes')) aplicarAjustes();
   if (claves.includes('koala.lugarClima')) medirClima().then(enviarEstado);
+  if (claves.includes('koala.usoApi') && adoptarUsoApi(contexto.globalState.get('koala.usoApi'))) actualizarConsumo();
   if (claves.includes('koala.monitorAceptado')) ofrecerMonitor();
   enviarEstado();
 }
@@ -1051,6 +1076,9 @@ function activate(ctx) {
   if (hayCompartidos && (vistos === undefined || JSON.stringify(vistos) === JSON.stringify(leerAjustes()))) aplicarAjustes();
   else publicarAjustes();
   nube = crearNube({ compartido, config, esLider: () => lider.esLider(), alEstado: () => enviarEstado() });
+  registro = vscode.window.createOutputChannel ? vscode.window.createOutputChannel('Koala científico') : null;
+  if (registro) ctx.subscriptions.push(registro);
+  adoptarUsoApi(compartido.get('koala.usoApi')); // el último dato de Anthropic, aunque esta ventana no consulte
   cargarEstado();
   configurador = crearConfigurador({
     extensionPath: ctx.extensionPath, globalState: compartido, dirClaude: DIR_CLAUDE,

@@ -1,5 +1,13 @@
 # Registro de cambios
 
+## 1.13.2
+- Arreglo: con varias ventanas abiertas, el koala dejaba de recibir el uso de Claude mientras trabajabas. Cada ventana
+  (y el monitor de celular) le preguntaba a Anthropic con el mismo token; Anthropic contestaba «demasiadas consultas»
+  y esa ventana se quedaba sin dato y caía a la status line vieja, que tomaba como «reiniciada» (Claude al 100 %
+  libre, energía en 100). Ahora solo la ventana líder consulta y comparte el dato con las demás.
+- La status line con más de 5 h ya no se usa para la sesión de 5 h.
+- Nuevo registro en *Ver → Salida → Koala científico* con las consultas a Anthropic y los errores de agy.
+
 ## 1.13.1
 - Arreglo: las cuotas de Antigravity no aparecían cuando `agy` está donde lo deja Antigravity (`~/.gemini/bin`,
   fuera del PATH). Ahora el koala también lo busca ahí.

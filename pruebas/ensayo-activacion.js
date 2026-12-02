@@ -14,7 +14,17 @@ process.env.USERPROFILE = HOME; process.env.HOME = HOME;
 
 let actual = null;
 const cargar = Module._load;
-Module._load = function (req, ...r) { return req === 'vscode' ? actual : cargar.call(this, req, ...r); };
+// Anthropic de mentira: cuenta las consultas (con varias ventanas debe preguntar solo la líder).
+let consultasAnthropic = 0;
+const anthropicFalso = {
+  consultarUso: async () => { consultasAnthropic++; return { uso: { five_hour: { pct: 42, resets_at: Math.round(Date.now() / 1000) + 7200 }, seven_day: { pct: 20, resets_at: Math.round(Date.now() / 1000) + 86400 * 3 }, extras: [], actualizado: Math.round(Date.now() / 1000) } }; },
+  tokenClaude: () => ({ token: 'x' }),
+};
+Module._load = function (req, ...r) {
+  if (req === 'vscode') return actual;
+  if (req === './anthropic') return anthropicFalso;
+  return cargar.call(this, req, ...r);
+};
 
 function crearEditor(nombre, ajustesIniciales, enfocado) {
   const ajustes = Object.assign({}, ajustesIniciales);
@@ -41,6 +51,7 @@ function crearEditor(nombre, ajustesIniciales, enfocado) {
       onDidChangeWindowState: evento(),
       registerWebviewViewProvider: (id, p) => { proveedor = p; return { dispose() {} }; },
       createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
+      createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
       showWarningMessage: async (m) => { console.log(`  [${nombre}] aviso:`, m); },
       showInformationMessage: async (m) => { console.log(`  [${nombre}] info:`, String(m).slice(0, 110)); },
       showErrorMessage: async (m) => { console.log(`  [${nombre}] error:`, m); },
@@ -113,12 +124,21 @@ const terminar = (...editores) => {
     return terminar(s);
   }
 
-  const a = crearEditor('vscode', { 'clima.ciudad': 'Toluca de Lerdo, Estado de México, México', minutosParaTreparse: 90 }, true);
+  // Status line vieja (de hace días, con su sesión de 5 h ya vencida): no debe tomarse como «reiniciada».
+  fs.mkdirSync(path.join(HOME, '.claude'), { recursive: true });
+  const haceDias = Math.round(Date.now() / 1000) - 3 * 86400;
+  fs.writeFileSync(path.join(HOME, '.claude', 'koala-uso.json'), JSON.stringify({ five_hour: { pct: 13, resets_at: haceDias + 3600 }, seven_day: { pct: 53, resets_at: haceDias + 86400 }, actualizado: haceDias }));
+  const a = crearEditor('vscode', { 'clima.ciudad': 'Toluca de Lerdo, Estado de México, México', minutosParaTreparse: 90, usoDesdeAnthropic: true }, true);
   await esperar(500);
   const b = crearEditor('antigravity', {}, false);
   await esperar(4500);
 
   ok(b.ajustes['clima.ciudad'] === 'Toluca de Lerdo, Estado de México, México', 'Antigravity adopta la ciudad del clima de VS Code');
+  await esperar(6000); // una vuelta del reloj de mediciones (5 s)
+  const usoA = a.estado().uso, usoB = b.estado().uso;
+  ok(consultasAnthropic === 1, `solo la ventana líder le pregunta a Anthropic (${consultasAnthropic} consulta(s))`);
+  ok(usoA.cinco && usoA.cinco.pct === 42 && !usoA.cinco.reiniciada, `la líder tiene el uso real de Claude (${usoA.cinco && usoA.cinco.pct} %), no la status line vieja`);
+  ok(usoB.cinco && usoB.cinco.pct === 42, 'la otra ventana recibe el mismo dato sin consultar');
   ok(b.ajustes.minutosParaTreparse === 90, 'y los demás ajustes del koala');
 
   await a.comandos['koalaCientifico.dormir']();

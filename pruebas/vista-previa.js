@@ -36,6 +36,7 @@ const vscodeFalso = {
     onDidChangeWindowState: evento(),
     registerWebviewViewProvider: (id, p) => { proveedor = p; return { dispose() {} }; },
     createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
+      createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
     showWarningMessage: async () => undefined,
     showInformationMessage: async () => undefined,
     onDidChangeActiveTextEditor: evento(), onDidChangeTextEditorSelection: evento(),
