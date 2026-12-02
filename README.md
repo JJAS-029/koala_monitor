@@ -239,6 +239,9 @@ Si te gustó el koala, pásate a escuchar nuestros podcasts sobre ciencia, intel
 MIT. Código en https://github.com/JJAS-029/koala_monitor.
 
 ## Desarrollo
+- **Datos compartidos**: [docs/datos-compartidos.md](docs/datos-compartidos.md) es el contrato que siguen todos los
+  programas que usan al koala (esta extensión, el monitor de celular, Pulso): archivos, claves, formatos y la regla de
+  no repetir consultas.
 - Pruebas de la lógica: `npm test` (o `node --test pruebas/*.test.js`): alarmas, costos, consumo, rachas,
   logros, pomodoro, respuesta de Anthropic.
 - Pruebas de las animaciones sin navegador: `node pruebas/simular.js [carpeta]` (capturas PNG por acción).
