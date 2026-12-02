@@ -1,6 +1,14 @@
 # Registro de cambios
 
-## Sin publicar
+## 1.13.3
+- **Nadie repite consultas**: el clima, los servicios vigilados, la música y las cuotas de Antigravity se guardan en
+  `compartido.json` con su hora; antes de consultar, cada ventana (de VS Code o Antigravity) y el monitor de celular
+  revisan si alguien ya lo hizo hace poco y toman ese dato. Los avisos de «servicio caído» ya no salen repetidos. La
+  música, los servicios y el clima son de este equipo: se comparten entre procesos pero no se suben al Gist.
+- Si el uso de Anthropic compartido tiene más de 11 min (la ventana líder corre una versión anterior o dejó de
+  consultar), la ventana pregunta por su cuenta, para que nadie se quede sin lecturas.
+- El monitor de celular ya no consulta a Anthropic si VS Code lo está haciendo: toma el mismo dato de
+  `compartido.json` (una sola consulta en vez de varias con el mismo token).
 - `pintarProbeta()` acepta `data-libre` en el número para mostrar lo que queda en vez de lo usado (lo usará el
   monitor de celular en su tarjeta de cuotas; en VS Code no cambia nada).
 

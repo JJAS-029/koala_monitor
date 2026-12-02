@@ -39,6 +39,10 @@ const CLAVE_AVISOS = 'koala.avisos';
 const CLAVES_RUTINA = ['koala.dia', 'koala.logros', 'koala.contadores', 'koala.ultimoError'];
 const CLAVES_COMPARTIDAS = [CLAVE_ESTADO, 'koala.pomodoro', 'koala.alarmas', 'koala.carruseles', 'koala.lugarClima',
   'koala.ajustes', 'koala.monitorAceptado', 'koala.antigravity', 'koala.usoApi', ...CLAVES_RUTINA];
+// Lecturas de este equipo que se comparten con las demás ventanas, Antigravity y el monitor de celular, pero no viajan
+// a la nube. Quien consulta guarda el resultado con su hora (ts); los demás lo toman mientras sea reciente.
+const CLAVES_LOCALES = ['koala.clima', 'koala.servicios', 'koala.musica'];
+const reciente = (c, ms) => !!(c && c.ts && Date.now() - c.ts < ms);
 const RUTA_COMPARTIDO = path.join(DIR_CLAUDE, 'koala', 'compartido.json');
 const RUTA_LIDER = path.join(DIR_CLAUDE, 'koala', 'lider.json');
 const TURNO_MAXIMO_MS = 15 * 60 * 1000;
@@ -326,7 +330,14 @@ async function medirMusica() {
   if (leyendoMusica || !vista || !vista.visible || !config().get('musica', true)) return;
   leyendoMusica = true;
   try {
-    const m = await leerMusica(contexto.extensionPath);
+    // El monitor de celular la lee cada 4 s: si hay un dato de hace menos de 9 s, se usa ese.
+    const c = contexto.globalState.get('koala.musica');
+    let m;
+    if (reciente(c, 9000)) m = c.musica;
+    else {
+      m = await leerMusica(contexto.extensionPath);
+      compartido.update('koala.musica', { musica: m, ts: Date.now() });
+    }
     if (JSON.stringify(m) !== JSON.stringify(musicaActual)) { musicaActual = m; enviarEstado(); }
   } finally {
     leyendoMusica = false;
@@ -488,8 +499,14 @@ function adoptarUsoApi(c) {
 async function consultarAnthropic(forzar) {
   estadoApi.activo = config().get('usoDesdeAnthropic', false);
   if (!estadoApi.activo) return;
-  if (!forzar && (!lider.esLider() || Date.now() < proximaConsultaApi)) return;
-  proximaConsultaApi = Date.now() + Math.max(2, config().get('minutosEntreConsultas', 5)) * 60000;
+  // Si el dato compartido es viejo (la líder corre una versión anterior o dejó de consultar), pregunta esta misma.
+  const c = contexto.globalState.get('koala.usoApi');
+  const intervalo = Math.max(2, config().get('minutosEntreConsultas', 5)) * 60000;
+  // Sin ningún dato todavía, primero se le da tiempo a la líder (al arrancar, todas las ventanas a la vez).
+  const desde = c && c.ultima ? c.ultima : inicioExtension;
+  const viejo = Date.now() - desde > 2 * intervalo + 60000;
+  if (!forzar && ((!lider.esLider() && !viejo) || Date.now() < proximaConsultaApi)) return;
+  proximaConsultaApi = Date.now() + intervalo;
   const r = await anthropic.consultarUso(DIR_CLAUDE);
   if (r.uso) {
     usoApi = r.uso;
@@ -564,6 +581,13 @@ function limitesAntigravity() {
 async function consultarAntigravity(forzar) {
   if (consultandoAgy || !config().get('antigravity.consultar', true)) return;
   if (!forzar && (!lider.esLider() || Date.now() < proximaConsultaAgy)) return;
+  // El monitor de celular también la consulta cuando VS Code no lo hace: si el dato es reciente, se espera.
+  const previaAgy = cuotasAgy();
+  const intervaloAgy = Math.max(1, config().get('antigravity.minutos', 5)) * 60000;
+  if (!forzar && previaAgy && previaAgy.actualizado && Date.now() - previaAgy.actualizado < intervaloAgy) {
+    proximaConsultaAgy = previaAgy.actualizado + intervaloAgy;
+    return;
+  }
   consultandoAgy = true;
   enviarEstado();
   try {
@@ -599,7 +623,18 @@ async function medirSistema() {
 }
 let serviciosCaidos = new Set();
 async function medirServicios() {
-  servicios = await monitor.revisarServicios(config().get('servicios', []));
+  const lista = config().get('servicios', []);
+  const firma = JSON.stringify(lista.map((s) => s.url));
+  // Si otro proceso los revisó hace menos de 55 s, se toma su resultado (y sus avisos ya salieron allá).
+  const c = contexto.globalState.get('koala.servicios');
+  if (reciente(c, 55000) && c.firma === firma) {
+    servicios = c.lista;
+    serviciosCaidos = new Set(servicios.filter((s) => !s.ok).map((s) => s.url));
+    enviarEstado();
+    return;
+  }
+  servicios = await monitor.revisarServicios(lista);
+  compartido.update('koala.servicios', { firma, lista: servicios, ts: Date.now() });
   const caidos = new Set(servicios.filter((s) => !s.ok).map((s) => s.url));
   for (const s of servicios) {
     if (!s.ok && !serviciosCaidos.has(s.url)) {
@@ -747,7 +782,11 @@ async function medirClima() {
   const ciudad = String(config().get('clima.ciudad', '') || '').trim();
   const elegido = contexto.globalState.get('koala.lugarClima');
   if (!ciudad) { climaActual = null; return; }
+  // Si otra ventana o el celular ya lo pidió hace menos de 14 min para la misma ciudad, se usa ese.
+  const c = contexto.globalState.get('koala.clima');
+  if (reciente(c, 14 * 60000) && c.ciudad === ciudad && c.clima && !c.clima.error) { climaActual = c.clima; return; }
   const nuevo = await monitor.clima(elegido && elegido.etiqueta === ciudad ? elegido : ciudad);
+  if (nuevo && !nuevo.error) compartido.update('koala.clima', { ciudad, clima: nuevo, ts: Date.now() });
   // Si falla la red, se conserva el último dato bueno (hasta 1 h) y se reintenta en 1 min, no en 15.
   if (nuevo && nuevo.reintentar) {
     clearTimeout(reintentoClima);
@@ -1054,7 +1093,7 @@ function activate(ctx) {
     .map((k) => k.replace('koalaCientifico.', ''))
     .filter((k) => k !== 'sincronizarConGitHub'); // se activa en cada editor (necesita iniciar sesión ahí)
   compartido = crearCompartido({
-    ruta: RUTA_COMPARTIDO, globalState: ctx.globalState, claves: CLAVES_COMPARTIDAS,
+    ruta: RUTA_COMPARTIDO, globalState: ctx.globalState, claves: CLAVES_COMPARTIDAS, locales: CLAVES_LOCALES,
     alCambiar: alCambiarCompartido, alGuardar: alGuardarCompartido,
   });
   // Los módulos usan contexto.globalState como siempre, pero ahora es el compartido. Objeto propio y no un Proxy:

@@ -434,3 +434,19 @@ test('buscarAgy encuentra el agy que Antigravity deja en ~/.gemini/bin', () => {
   assert.equal(antigravity.buscarAgy({}, 'win32', inicio, () => false), 'agy');
   assert.equal(antigravity.buscarAgy({ AGY_BIN: 'x' }, 'win32', inicio, () => true), 'x');
 });
+
+test('compartido: las claves locales se comparten entre procesos pero no viajan a la nube', () => {
+  const ruta = path.join(carpetaTemporal(), 'compartido.json');
+  const guardadas = [];
+  const a = crearCompartido({ ruta, globalState: memoria(), claves: ['koala.alarmas'], locales: ['koala.musica'], alGuardar: (k) => guardadas.push(k) });
+  const b = crearCompartido({ ruta, globalState: memoria(), claves: ['koala.alarmas'], locales: ['koala.musica'] });
+  a.update('koala.musica', { titulo: 'X', ts: 1 });
+  a.update('koala.alarmas', [{ id: 1 }]);
+  b.revisar();
+  assert.deepEqual(b.get('koala.musica'), { titulo: 'X', ts: 1 }); // llega a la otra ventana
+  assert.deepEqual(guardadas, ['koala.alarmas']); // la música no dispara la subida a la nube
+  assert.equal('koala.musica' in a.todo().datos, false); // ni va en lo que se sube
+  a.aplicar({ datos: { 'koala.musica': { titulo: 'de otra PC' } }, ts: { 'koala.musica': Date.now() } });
+  assert.equal(a.get('koala.musica').titulo, 'X'); // ni se acepta de la nube
+  a.cerrar(); b.cerrar();
+});

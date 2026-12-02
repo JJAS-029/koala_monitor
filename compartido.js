@@ -11,10 +11,13 @@ const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * ruta: archivo compartido; claves: las que se comparten (las demás solo van al globalState);
- * alCambiar(claves): otra ventana o la nube cambió esas claves; alGuardar(clave): esta ventana guardó una.
+ * locales: claves que se comparten entre los procesos de esta computadora pero no viajan a la nube (lecturas
+ * de este equipo: música, servicios, clima); alCambiar(claves): otra ventana o la nube cambió esas claves;
+ * alGuardar(clave): esta ventana guardó una (solo las que van a la nube).
  */
-function crearCompartido({ ruta, globalState, claves, alCambiar = () => {}, alGuardar = () => {} }) {
-  const compartidas = new Set(claves);
+function crearCompartido({ ruta, globalState, claves, locales = [], alCambiar = () => {}, alGuardar = () => {} }) {
+  const soloLocales = new Set(locales);
+  const compartidas = new Set([...claves, ...locales]);
   const doc = { datos: {}, ts: {} };
   let ultimoTexto = '';
 
@@ -86,17 +89,23 @@ function crearCompartido({ ruta, globalState, claves, alCambiar = () => {}, alGu
         if (!igual(valor, doc.datos[k])) {
           doc.datos[k] = valor; doc.ts[k] = Date.now();
           escribir();
-          alGuardar(k);
+          if (!soloLocales.has(k)) alGuardar(k);
         }
       }
       return p;
     },
     keys: () => globalState.keys(),
     setKeysForSync: (k) => globalState.setKeysForSync(k),
-    // Para la nube: todo lo compartido con sus fechas, y aplicar lo que llegue de otra computadora.
-    todo: () => ({ datos: clon(doc.datos), ts: clon(doc.ts) }),
+    // Para la nube: lo compartido con sus fechas (sin las locales), y aplicar lo que llegue de otra computadora.
+    todo() {
+      const r = { datos: {}, ts: {} };
+      for (const k of Object.keys(doc.datos)) if (!soloLocales.has(k)) { r.datos[k] = clon(doc.datos[k]); r.ts[k] = doc.ts[k]; }
+      return r;
+    },
     aplicar(otro) {
-      const cambiadas = mezclar(otro);
+      const filtrado = { datos: {}, ts: otro.ts || {} };
+      for (const k of Object.keys(otro.datos || {})) if (!soloLocales.has(k)) filtrado.datos[k] = otro.datos[k];
+      const cambiadas = mezclar(filtrado);
       if (cambiadas.length) { escribir(); alCambiar(cambiadas); }
       return cambiadas;
     },
